@@ -12,7 +12,7 @@
  * @module @deepseek-ai/dsh-agent-presets/authoring
  */
 
-import { chmod, cp, readdir, readFile, rm, stat } from 'node:fs/promises'
+import { chmod, cp, lstat, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { expandHomePath } from '@deepseek-ai/dsh-home-paths'
@@ -101,14 +101,28 @@ async function occupied(path: string): Promise<boolean> {
 async function tightenModes(dir: string): Promise<void> {
   await chmod(dir, 0o700)
   for (const entry of await readdir(dir, { withFileTypes: true })) {
-    const target = join(dir, entry.name)
-    if (entry.isDirectory()) {
+    // pkg's SEA VFS readdir returns plain names instead of Dirents; normalize
+    // and derive the kind from lstat instead of entry.isDirectory().
+    const name = typeof entry === 'string' ? entry : entry.name
+    const target = join(dir, name)
+    if (await isDirectoryKind(target)) {
       await tightenModes(target)
     } else {
       /* v8 ignore next -- Windows exposes no POSIX owner-execute bit; the POSIX lane covers both file modes. */
       await chmod(target, ((await stat(target)).mode & 0o100) === 0 ? 0o600 : 0o700)
     }
   }
+}
+
+/**
+ * Whether `path` names an existing directory, without following a symlink.
+ * A path that vanishes between readdir and this check throws — the write
+ * path treats it as a failed copy, like every other mode failure.
+ * @param path - absolute path to test.
+ * @returns true when the path resolves to a directory.
+ */
+async function isDirectoryKind(path: string): Promise<boolean> {
+  return (await lstat(path)).isDirectory()
 }
 
 /**

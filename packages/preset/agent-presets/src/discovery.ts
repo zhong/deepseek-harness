@@ -14,7 +14,7 @@
  * @module @deepseek-ai/dsh-agent-presets/discovery
  */
 
-import { readdir, readFile, stat } from 'node:fs/promises'
+import { lstat, readdir, readFile, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { load } from 'js-yaml'
 import { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
@@ -122,6 +122,21 @@ async function isFile(path: string): Promise<boolean> {
 }
 
 /**
+ * Whether `path` names an existing directory, without following a symlink —
+ * the same semantics as a readdir `Dirent`, which pkg's SEA VFS drops (its
+ * `readdir` returns plain names).
+ * @param path - absolute path to test.
+ * @returns true when the path resolves to a directory.
+ */
+async function isDirectory(path: string): Promise<boolean> {
+  try {
+    return (await lstat(path)).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/**
  * Scan one root for preset directories.
  *
  * An absent root yields no presets rather than throwing: the user root does
@@ -147,8 +162,12 @@ export async function scanRoot(root: PresetRoot): Promise<AgentPreset[]> {
   }
   const found: AgentPreset[] = []
   for (const child of children) {
-    if (!child.isDirectory() || !PRESET_ID.test(child.name)) continue
-    const directory = join(dir, child.name)
+    // pkg's SEA VFS readdir returns plain names instead of Dirents; normalize
+    // and derive the kind from lstat instead of child.isDirectory().
+    const name = typeof child === 'string' ? child : child.name
+    if (!PRESET_ID.test(name)) continue
+    const directory = join(dir, name)
+    if (!await isDirectory(directory)) continue
     const path = join(directory, COMPOSITION_FILE)
     const broken = await isFile(path)
       ? await compositionProblem(path)
@@ -157,7 +176,7 @@ export async function scanRoot(root: PresetRoot): Promise<AgentPreset[]> {
     // still mounts, it just shows its id.
     const metadata = await readPresetMetadata(directory)
     found.push({
-      id: child.name, trust: root.trust, path, ...metadata,
+      id: name, trust: root.trust, path, ...metadata,
       ...broken === undefined ? {} : { broken },
     })
   }

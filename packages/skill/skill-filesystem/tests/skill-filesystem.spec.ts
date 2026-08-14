@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { mkdir, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -6,6 +6,25 @@ import { Context } from '@deepseek-ai/cordis'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
 import { FileSystem, FsError, FsVersion, type FsDirEntry, type FsEditOutcome, type FsEditRequest, type FsInfo, type FsPathInfo, type FsTarget, type FsWriteOutcome } from '@deepseek-ai/dsh-fs'
 import * as SkillFileSystem from '../src/index.ts'
+
+const fsHarness = vi.hoisted(() => ({ plainNames: false, extraNames: [] as string[] }))
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return {
+    ...actual,
+    // pkg's SEA VFS readdir returns plain names instead of Dirents; the flag
+    // reproduces that for the plain-names test.
+    readdir: (async (path: unknown, options: unknown) => {
+      const entries = await actual.readdir(path as Parameters<typeof actual.readdir>[0], options as Parameters<typeof actual.readdir>[1])
+      if (!fsHarness.plainNames) return entries
+      return [
+        ...(entries as unknown as ReadonlyArray<string | { name: string }>).map(entry => typeof entry === 'string' ? entry : entry.name),
+        ...fsHarness.extraNames,
+      ]
+    }) as typeof actual.readdir,
+  }
+})
 
 async function tempDir(name: string): Promise<string> {
   return await import('node:fs/promises').then(fs => fs.mkdtemp(join(tmpdir(), `dsh-${name}-`)))
@@ -231,6 +250,32 @@ describe('FileSystemSkillProvider', () => {
 
     expect((await ctx.skills.get('project-name', { cwd: project }))?.description).toBe('Project wins')
     expect((await ctx.skills.get('runtime-name', { cwd: project }))?.description).toBe('Runtime wins')
+  })
+
+  it('lists skills when the platform readdir returns plain names (packaged VFS)', async () => {
+    const home = await tempDir('skill-vfs')
+    // Bundled roots scan through the node listing path (trustedHost), which is
+    // the path pkg's SEA VFS reaches for the skills shipped in the snapshot.
+    const bundled = join(home, 'bundled')
+    await writeSkill(bundled, 'vfs-skill', 'VFS skill')
+    await writeFlatSkill(bundled, 'flat-vfs-skill', 'Flat VFS skill')
+    const external = await tempDir('skill-vfs-external')
+    await writeSkill(external, 'linked-dir', 'Linked directory')
+    await symlink(join(external, 'linked-dir'), join(bundled, 'linked-dir'))
+    const ctx = await setupLocal(home, { bundledSkillDir: bundled })
+    fsHarness.plainNames = true
+    // A plain name with no backing entry exercises the lstat-inspection error
+    // branch: the entry degrades to 'other' instead of crashing discovery.
+    fsHarness.extraNames = ['ghost-skill']
+    try {
+      expect((await ctx.skills.get('vfs-skill', { cwd: home }))?.description).toBe('VFS skill')
+      expect((await ctx.skills.get('flat-vfs-skill', { cwd: home }))?.description).toBe('Flat VFS skill')
+      expect((await ctx.skills.get('linked-dir', { cwd: home }))?.description).toBe('Linked directory')
+      expect(await ctx.skills.get('ghost-skill', { cwd: home })).toBeUndefined()
+    } finally {
+      fsHarness.plainNames = false
+      fsHarness.extraNames = []
+    }
   })
 
   it('parses flat skills and filters invalid skills from the invocation-neutral listing', async () => {

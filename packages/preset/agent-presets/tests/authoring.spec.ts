@@ -14,10 +14,26 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import AgentPresets, {
   COMPOSITION_FILE, copyComposition, METADATA_FILE,
 } from '@deepseek-ai/dsh-agent-presets'
+
+const fsHarness = vi.hoisted(() => ({ plainNames: false }))
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return {
+    ...actual,
+    // pkg's SEA VFS readdir returns plain names instead of Dirents; the flag
+    // reproduces that for the plain-names test.
+    readdir: (async (path: unknown, options: unknown) => {
+      const entries = await actual.readdir(path as Parameters<typeof actual.readdir>[0], options as Parameters<typeof actual.readdir>[1])
+      if (!fsHarness.plainNames) return entries
+      return (entries as unknown as ReadonlyArray<string | { name: string }>).map(entry => typeof entry === 'string' ? entry : entry.name)
+    }) as typeof actual.readdir,
+  }
+})
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), 'fixtures')
 const VALID = '- id: tool-alpha\n  name: ../../plugins/contribute.js\n  config:\n    tool: alpha\n'
@@ -85,6 +101,25 @@ describe('copying a preset', () => {
       expect((await stat(join(userRoot, 'mine', 'skills', 'demo', 'run.sh'))).mode & 0o777).toBe(0o700)
       expect((await stat(join(userRoot, 'mine', 'skills', 'demo', 'SKILL.md'))).mode & 0o777).toBe(0o600)
       expect((await stat(join(userRoot, 'mine'))).mode & 0o777).toBe(0o700)
+    }
+  })
+
+  it('tightens a copied tree when the platform readdir returns plain names (packaged VFS)', async () => {
+    await seedPreset(userRoot, 'source', {
+      extras: { 'skills/demo/SKILL.md': '# demo\n', 'skills/demo/run.sh': '#!/bin/sh\n' },
+    })
+    fsHarness.plainNames = true
+    try {
+      await ctx.agentPresets.copy('source', 'mine')
+
+      expect(await readFile(join(userRoot, 'mine', 'skills', 'demo', 'SKILL.md'), 'utf8')).toBe('# demo\n')
+      // Windows mode bits are synthetic and cannot represent the inherited DACL.
+      if (process.platform !== 'win32') {
+        expect((await stat(join(userRoot, 'mine'))).mode & 0o777).toBe(0o700)
+        expect((await stat(join(userRoot, 'mine', 'skills', 'demo', 'SKILL.md'))).mode & 0o777).toBe(0o600)
+      }
+    } finally {
+      fsHarness.plainNames = false
     }
   })
 

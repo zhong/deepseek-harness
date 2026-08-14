@@ -7,6 +7,8 @@ import { COMPOSITION_FILE, discoverPresets, scanRoot } from '@deepseek-ai/dsh-ag
 
 const fsHarness = vi.hoisted(() => ({
   nextReadError: undefined as NodeJS.ErrnoException | undefined,
+  plainNames: false,
+  extraNames: [] as string[],
 }))
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -21,6 +23,16 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       }
       return (actual.readFile as (path: unknown, ...args: never[]) => Promise<unknown>)(path, ...rest)
     }) as typeof actual.readFile,
+    // pkg's SEA VFS readdir returns plain names instead of Dirents; the flag
+    // reproduces that for the plain-names test.
+    readdir: (async (path: unknown, options: unknown) => {
+      const entries = await actual.readdir(path as Parameters<typeof actual.readdir>[0], options as Parameters<typeof actual.readdir>[1])
+      if (!fsHarness.plainNames) return entries
+      return [
+        ...(entries as unknown as ReadonlyArray<string | { name: string }>).map(entry => typeof entry === 'string' ? entry : entry.name),
+        ...fsHarness.extraNames,
+      ]
+    }) as typeof actual.readdir,
   }
 })
 
@@ -30,6 +42,8 @@ const USER = { path: join(FIXTURES, 'user'), trust: 'user' as const }
 
 beforeEach(() => {
   fsHarness.nextReadError = undefined
+  fsHarness.plainNames = false
+  fsHarness.extraNames = []
 })
 
 describe('display order', () => {
@@ -69,6 +83,20 @@ describe('display order', () => {
 })
 
 describe('preset discovery', () => {
+  it('lists presets when the platform readdir returns plain names (packaged VFS)', async () => {
+    fsHarness.plainNames = true
+    // A plain name with no backing entry exercises the lstat-inspection error
+    // branch: the vanished slot is skipped instead of failing the scan.
+    fsHarness.extraNames = ['ghost-preset']
+    try {
+      const found = await scanRoot(SYSTEM)
+      expect(found.map(preset => preset.id)).toEqual(['minimal', 'standard'])
+    } finally {
+      fsHarness.plainNames = false
+      fsHarness.extraNames = []
+    }
+  })
+
   it('reports one preset per directory holding a composition, ordered by id', async () => {
     const found = await scanRoot(SYSTEM)
 
