@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-08-14-pkg-sea-vfs-readdir-plain-names.md
-2026-08-14-pkg-sea-vfs-readdir-plain-names.md: 47631ca09e8e1e63ab8beec4939b84aa0c58c15e
-2026-08-14-pkg-sea-vfs-readdir-plain-names.zh.md: 51a8363dfa647579cfa792be0f29248e9e13b917
+2026-08-14-pkg-sea-vfs-readdir-plain-names.md: d1ea970e19565f4e502ddd65a9f92d10bd7c67bd
+2026-08-14-pkg-sea-vfs-readdir-plain-names.zh.md: 5d6bdffce7512059fb5d7db2890e0e848d3f711e

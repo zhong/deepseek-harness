@@ -12,8 +12,8 @@ The packaged single-file executables built by `scripts/build-exe-for-python-sdk.
 
 Directory scanners accept either entry shape — a Dirent or a plain name — and derive the kind from `lstat` when the platform supplies only names:
 
-- `scanRoot` in `packages/preset/agent-presets/src/discovery.ts` normalizes each child to its name and tests directories with a new stat-based `isDirectory` helper.
-- `tightenModes` in `packages/preset/agent-presets/src/authoring.ts` does the same.
+- `scanRoot` in `packages/preset/agent-presets/src/discovery.ts` normalizes each child to its name and tests directories with a new stat-based `isDirectory` helper that skips entries that vanish between readdir and the check.
+- `tightenModes` in `packages/preset/agent-presets/src/authoring.ts` normalizes names the same way and derives the kind from `lstat`; a vanished entry fails the copy loudly, like every other mode failure on that write path.
 - `nodeEntryKind` in `packages/skill/skill-filesystem/src/index.ts` accepts `string | Dirent`; for a string entry it inspects `lstat` first, then falls through to the same symlink-following `stat` path a Dirent symlink takes.
 
 The behavior on real filesystems is unchanged: Dirent entries keep the original fast path, and `lstat` runs only for plain-name entries. Unit tests pin the plain-names contract by mocking `node:fs/promises` `readdir` to return names.
